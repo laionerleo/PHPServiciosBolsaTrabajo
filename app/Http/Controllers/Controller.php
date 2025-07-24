@@ -154,7 +154,13 @@ class Controller extends BaseController
     {
 
         $tcCodigoEmpleo = $request->input('tcCodigoEmpleo');
+        $tnVista = $request->input('tnVista');
+
         try {
+         DB::table('empleo')
+                    ->where('CodigoEmpleo', $tcCodigoEmpleo)
+                    ->increment('Vistas');   // suma 1 (COALESCE a 0 si estaba null)
+
             // Realizar la consulta con las relaciones
             $empleos = DB::table('empleo as e')
                 ->leftJoin('categoria as c', 'e.Categoria', '=', 'c.Categoria')
@@ -163,13 +169,13 @@ class Controller extends BaseController
                 ->leftJoin('ciudad as ci', 'e.Ubicacion', '=', 'ci.Ciudad')
                 ->leftJoin('tiempoexperiencia as tec', 'e.TiempoExperiencia', '=', 'tec.TiempoExperiencia')
                 ->select(
-                    'e.Empleo', 'e.Titulo',   'e.DescripcionLarga', 'e.Descripcion', 'e.FechaVencimiento', 'e.SalarioAproximado',
+                    'e.Empleo','e.Vistas', 'e.Titulo',   'e.DescripcionLarga', 'e.Descripcion', 'e.FechaVencimiento', 'e.SalarioAproximado',
                     'e.FechaPublicacion', 'e.Ubicacion', 'e.Lat', 'e.Lng',
                     'e.Categoria', 'e.TiempoExperiencia',
                     'c.Nombre as CategoriaNombre',
                     'ci.Nombre as NombreCiudad',
                     'emp.Nombre as EmpresaNombre', 'emp.Descripcion as EmpresaDescripcion',
-                    'te.Nombre as TipoEmpleoNombre', 'tec.Titulo as TiempoExperienciaTitulo'
+                    'te.Nombre as TipoEmpleoNombre', 'tec.Titulo as TiempoExperienciaTitulo',
                 )
                 ->where("e.CodigoEmpleo", $tcCodigoEmpleo)
 
@@ -444,6 +450,90 @@ class Controller extends BaseController
         // Retornar la respuesta en formato JSON
         return response()->json($oPaquete);
     }
+
+
+
+       public function getPostulantesEmpleov2(Request $request)
+    {
+
+        $tcCodigoEmpleo = $request->input('tcCodigoEmpleo');
+        try {
+            // Realizar la consulta con las relaciones
+            $codigoEmpleo = 'EMP-2025-FULLSTACK';
+
+           $laPostulantes = DB::table('candidato as c')
+                            ->join('candidatoempleo as ce', 'ce.Candidato', '=', 'c.Candidato')
+                            ->join('empleo as e', 'e.Empleo', '=', 'ce.Empleo')
+                            ->leftJoin('curriculum as cur', 'cur.Candidato', '=', 'c.Candidato')
+                            ->leftJoin('curriculumhabilidades as ch', 'ch.Curriculum', '=', 'cur.Curriculum')
+                            ->leftJoin('empleohabilidades as eh', function ($join) {
+                                $join->on('eh.Empleos', '=', 'e.Empleo');
+                            })
+                            ->where('e.CodigoEmpleo', '=', $tcCodigoEmpleo)
+                            ->groupBy(
+                                'c.Candidato',
+                                'c.Nombre',
+                                'e.Titulo',
+                                'e.TiempoExperiencia',
+                                'c.AnosExperiencia',
+                                'cur.html'
+                            )
+                            ->select(
+                                'c.Candidato',
+                                'c.Nombre as NombreCandidato',
+                                'cur.html',
+                                'e.Titulo as TituloEmpleo',
+                                'e.TiempoExperiencia as ExperienciaRequerida',
+                                'c.AnosExperiencia as ExperienciaCandidato',
+                                DB::raw("CASE
+                                    WHEN c.AnosExperiencia >= e.TiempoExperiencia THEN 1 ELSE 0
+                                END as CumpleExperiencia"),
+                                DB::raw("COUNT(DISTINCT eh.Habilidades) as TotalHabilidadesRequeridas"),
+                                DB::raw("COUNT(DISTINCT ch.Habilidades) as TotalHabilidadesCandidato"),
+                                DB::raw("ROUND(
+                                    CASE 
+                                        WHEN COUNT(DISTINCT eh.Habilidades) = 0 THEN 1
+                                        ELSE COUNT(DISTINCT ch.Habilidades) * 1.0 / COUNT(DISTINCT eh.Habilidades)
+                                    END
+                                , 2) as CoincidenciaHabilidades"),
+                                DB::raw("ROUND(
+                                    (
+                                        CASE 
+                                            WHEN c.AnosExperiencia >= e.TiempoExperiencia THEN 1 ELSE 0 
+                                        END 
+                                        + 
+                                        CASE 
+                                            WHEN COUNT(DISTINCT eh.Habilidades) = 0 THEN 1
+                                            ELSE COUNT(DISTINCT ch.Habilidades) * 1.0 / COUNT(DISTINCT eh.Habilidades)
+                                        END
+                                    )
+                                , 2) as PuntajeCumplimiento")
+                            )
+        ->orderByDesc('PuntajeCumplimiento')
+        ->get();
+
+
+            // Armar la respuesta
+            $oPaquete = [
+                'error' => true,
+                'message' => 'Empleos obtenidos con éxito.',
+                'values' => $laPostulantes
+            ];
+        }
+        catch (\Throwable $ex) {
+            // Manejo de excepciones
+            $oPaquete = [
+                'error' => false,
+                'message' => $ex->getMessage(),
+                'values' => null
+            ];
+        }
+
+        // Retornar la respuesta en formato JSON
+        return response()->json($oPaquete);
+    }
+
+
     public function getAllEmplos( Request $toRequest)
     {
 
@@ -888,7 +978,7 @@ public function updateEmpresa(Request $request)
 
 
 
-public function obtenerArticulosActivos()
+public function obtenerArticulosActivos(Request $request)
 {
     $articulos = DB::table('articulo')
         ->where('Estado', 1)
@@ -933,5 +1023,19 @@ public function obtenerArticuloPorSlugPost(Request $request)
     ]);
 }
 
+
+public function obtenerDatoCv(Request $request)
+{
+    $tnCurriculum = $request->input('tnCurriculum');
+    $articulos = DB::table('curriculum')
+        ->where('Curriculum', $tnCurriculum)
+        ->get();
+
+    return response()->json([
+        'error' => false,
+        'mensaje' => 'datos del cv obtenidos',
+        'articulos' => $articulos
+    ]);
+}
 
 }

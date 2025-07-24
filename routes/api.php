@@ -55,7 +55,7 @@ Route::post('/articulo/obtener', [ArticuloController::class, 'obtenerArticuloPor
 
 
 
-
+Route::post('servicio/crearcurriculumcandidatov2', [ServiciosControler::class, "registrarCandidatoConCV"]);
 
 
 
@@ -118,3 +118,5 @@ Route::middleware('jwt.auth')->post('servicio/crearcurriculumcandidato', [Servic
 Route::middleware('jwt.auth')->post('postularempleo', [ServiciosControler::class, 'aplicaratrabajo']);
 
 Route::post('/enviar-correo', [ServiciosControler::class, 'enviarmensajecontactenos']);
+
+Route::get('servicio/datoscv', [Controller::class, "obtenerDatoCv"]);

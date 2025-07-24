@@ -1109,6 +1109,223 @@ class ServiciosControler extends Controller
         return response()->json($oPaquete);
     }
 
+    //------------------------------------------------------------------------------------------------
+
+    private function guardarCurriculum(Request $request, int $idCandidato): int
+    {
+        // Recuperar campos simples
+        $titulo = $request->input('tcTituloCurriculum');
+        $perfil = $request->input('PerfilProfesional');
+        $correo = $request->input('tcCorreo');
+        $telefono = $request->input('tcTelefono');
+        $nombreCompleto = $request->input('tcNombreCompleto');
+        $direccion = $request->input('tcDireccion');
+        $html = $request->input('tcHtml');
+
+        // Procesar arrays
+        $certificaciones = json_decode($request->input('taCertificaciones'));
+        $formaciones = json_decode($request->input('taFormaciones'));
+        $experiencias = json_decode($request->input('taExperiencias'));
+        $habilidades = json_decode($request->input('taHabilidades'));
+        $idiomas = json_decode($request->input('taIdiomas'));
+
+        // Procesar imagen si existe
+        $rutaFoto = null;
+        if ($request->hasFile('foto')) {
+            $request->validate([
+                'foto' => 'image|mimes:jpeg,png,jpg,gif|max:2048',
+            ]);
+
+            $file = $request->file('foto');
+            $fecha = now()->format('Ymd_His');
+            $extension = $file->getClientOriginalExtension();
+            $nombreArchivo = "foto_{$fecha}.{$extension}";
+            $rutaCarpeta = public_path('curriculums');
+
+            if (!file_exists($rutaCarpeta)) {
+                mkdir($rutaCarpeta, 0777, true);
+            }
+
+            $imagen = Image::make($file)->encode('png');
+            $fondo = Image::canvas($imagen->width(), $imagen->height(), '#FFFF00');
+            $fondo->insert($imagen, 'center');
+            $fondo->save("{$rutaCarpeta}/{$nombreArchivo}");
+
+            $rutaFoto = 'curriculums/' . $nombreArchivo;
+        }
+
+        // Crear el currículum principal
+        $idCurriculum = DB::table('curriculum')->insertGetId([
+            'Titulo' => $titulo,
+            'FechaCreacion' => now(),
+            'Candidato' => $idCandidato,
+            'Estado' => 1,
+            'PerfilProfesional' => $perfil,
+            'Correo' => $correo,
+            'Telefono' => $telefono,
+            'Direccion' => $direccion,
+            'NombreCompleto' => $nombreCompleto,
+            'Html' => $html,
+            'Foto' => $rutaFoto
+        ]);
+
+        // Guardar certificaciones
+        if (!empty($certificaciones)) {
+            foreach ($certificaciones as $i => $cert) {
+                DB::table('curriculumcertificacion')->insert([
+                    'Curriculum' => $idCurriculum,
+                    'Serial' => $i + 1,
+                    'Nombre' => $cert->Nombre,
+                    'NombreInstitucion' => $cert->NombreInstitucion,
+                    'Periodo' => $cert->Periodo,
+                    'Descripcion' => $cert->Descripcion,
+                    'Estado' => 1
+                ]);
+            }
+        }
+
+        // Guardar habilidades
+        if (!empty($habilidades)) {
+            foreach ($habilidades as $i => $hab) {
+                DB::table('curriculumhabilidades')->insert([
+                    'Curriculum' => $idCurriculum,
+                    'Serial' => $i + 1,
+                    'Habilidades' => $hab,
+                    'Estado' => 1
+                ]);
+            }
+        }
+
+        // Guardar idiomas
+        if (!empty($idiomas)) {
+            foreach ($idiomas as $i => $idioma) {
+                DB::table('curriculumidioma')->insert([
+                    'Curriculum' => $idCurriculum,
+                    'Serial' => $i + 1,
+                    'Idioma' => $idioma,
+                    'Estado' => 1
+                ]);
+            }
+        }
+
+        // Guardar experiencias
+        if (!empty($experiencias)) {
+            foreach ($experiencias as $i => $exp) {
+                DB::table('curriculumexperiencialaboral')->insert([
+                    'Curriculum' => $idCurriculum,
+                    'Serial' => $i + 1,
+                    'Titulo' => $exp->Nombre,
+                    'NombreEmpresa' => $exp->NombreInstitucion,
+                    'Periodo' => $exp->Periodo,
+                    'Descripcion' => $exp->Descripcion,
+                    'Estado' => 1
+                ]);
+            }
+        }
+
+        // Guardar formaciones
+        if (!empty($formaciones)) {
+            foreach ($formaciones as $i => $form) {
+                DB::table('curriculumformacion')->insert([
+                    'Curriculum' => $idCurriculum,
+                    'Serial' => $i + 1,
+                    'Nombre' => $form->Nombre,
+                    'Institucion' => $form->NombreInstitucion,
+                    'Periodo' => $form->Periodo,
+                    'Estado' => 1
+                ]);
+            }
+        }
+
+        return $idCurriculum;
+    }
+
+
+
+
+    public function registrarCandidatoConCV(Request $request)
+    {
+        DB::beginTransaction();
+        try {
+            // 1. Inputs base
+            $correo = $request->input('tcCorreo');
+            $nombre = $request->input('tcNombreCompleto');
+            $telefono = $request->input('tcTelefono');
+
+            // 2. Verificar o crear usuario
+            $usuario = DB::table('usuario')->where('Correo', $correo)->first();
+            $claveTemporal = null;
+
+            if (!$usuario) {
+                $claveTemporal = Str::random(8); // generar clave temporal
+                $idUsuario = DB::table('usuario')->insertGetId([
+                    'NombreCompleto' => $nombre,
+                    'Correo' => $correo,
+                    'Telefono' => $telefono,
+                    'Contraseña' => Hash::make($claveTemporal),
+                    'Estado' => 1,
+                    'FechaCreacion' => now()
+                ]);
+            } else {
+                $idUsuario = $usuario->Usuario;
+            }
+
+            // 3. Verificar o crear candidato
+            $candidato = DB::table('candidato')->where('Usuario', $idUsuario)->first();
+            if (!$candidato) {
+                $formaciones = json_decode($request->input('taFormaciones'));
+                $profesion = 'Sin ocupación';
+                if (!empty($formaciones) && count($formaciones) > 0) {
+                    $profesion = $formaciones[0]->Nombre ?? 'Sin ocupación';
+                }
+
+                $idCandidato = DB::table('candidato')->insertGetId([
+                    'Nombre' => $nombre,
+                    'Profesion' => $profesion,
+                    'Usuario' => $idUsuario,
+                    'FechaNacimiento' => null,
+                    'Ciudad' => null,
+                    'Sexo' => null,
+                    'Estado' => 1,
+                    'CandidatoCodigo' => Str::random(20),
+                    'Acercade' => null,
+                    'Pais' => 'Bolivia'
+                ]);
+            } else {
+                $idCandidato = $candidato->Candidato;
+            }
+
+            // 4. Crear currículum reutilizando lógica
+            $idCurriculum = $this->guardarCurriculum($request, $idCandidato);
+
+            // 5. Generar token
+            $usuarioModelo = \App\Models\Usuario::find($idUsuario);
+            $token = JWTAuth::fromUser($usuarioModelo);
+
+            DB::commit();
+
+            // 6. Respuesta final
+            return response()->json([
+                'error' => false,
+                'message' => 'Registro exitoso.',
+                'token' => $token,
+                'usuario' => $idUsuario,
+                'candidato' => $idCandidato,
+                'curriculum' => $idCurriculum,
+                'correo' => $correo,
+                'claveTemporal' => $claveTemporal // solo se devuelve si fue generado
+            ]);
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            return response()->json([
+                'error' => true,
+                'message' => 'Error: ' . $e->getMessage(),
+                'codigoerror' => 500
+            ]);
+        }
+    }
+
+
 
 
     // Método para validar token y traer los datos
@@ -1547,13 +1764,58 @@ class ServiciosControler extends Controller
                                             ->groupBy('ce.Estado')
                                             ->orderBy('ce.Estado')
                                             ->get();
+            $postulantesPorCumplimiento = DB::table('candidato as c')
+                                        ->join('candidatoempleo as ce', 'ce.Candidato', '=', 'c.Candidato')
+                                        ->join('empleo as e', 'e.Empleo', '=', 'ce.Empleo')
+                                        ->join('usuarioempresa as ue', 'e.Empresa', '=', 'ue.Empresa')
+                                        ->leftJoin('curriculum as cur', 'cur.Candidato', '=', 'c.Candidato')
+                                        ->leftJoin('curriculumhabilidades as ch', 'ch.Curriculum', '=', 'cur.Curriculum')
+                                        ->leftJoin('empleohabilidades as eh', 'eh.Empleos', '=', 'e.Empleo')
+                                        ->where('ue.Usuario', '=', $lnUsuario)
+                                        ->groupBy(
+                                            'c.Candidato',
+                                            'c.Nombre',
+                                            'e.Titulo',
+                                            'e.Empleo',
+                                            'e.TiempoExperiencia',
+                                            'c.AnosExperiencia'
+                                        )
+                                        ->select(
+                                            'e.Empleo',
+                                            'e.Titulo as TituloEmpleo',
+                                            'c.Nombre as NombreCandidato',
+                                            DB::raw("CASE WHEN c.AnosExperiencia >= e.TiempoExperiencia THEN 1 ELSE 0 END as CumpleExperiencia"),
+                                            DB::raw("COUNT(DISTINCT eh.Habilidades) as TotalHabilidadesRequeridas"),
+                                            DB::raw("COUNT(DISTINCT ch.Habilidades) as TotalHabilidadesCandidato"),
+                                            DB::raw("ROUND(
+                                                CASE 
+                                                    WHEN COUNT(DISTINCT eh.Habilidades) = 0 THEN 1
+                                                    ELSE COUNT(DISTINCT ch.Habilidades) * 1.0 / COUNT(DISTINCT eh.Habilidades)
+                                                END
+                                            , 2) as CoincidenciaHabilidades"),
+                                            DB::raw("ROUND(
+                                                (
+                                                    CASE 
+                                                        WHEN c.AnosExperiencia >= e.TiempoExperiencia THEN 1 ELSE 0 
+                                                    END 
+                                                    + 
+                                                    CASE 
+                                                        WHEN COUNT(DISTINCT eh.Habilidades) = 0 THEN 1
+                                                        ELSE COUNT(DISTINCT ch.Habilidades) * 1.0 / COUNT(DISTINCT eh.Habilidades)
+                                                    END
+                                                )
+                                            , 2) as PuntajeCumplimiento")
+                                        )
+                                        ->orderByDesc('PuntajeCumplimiento')
+                                        ->get();
+
 
         
 
             return response()->json([
                 'message' => 'candidatos o postiulanes  ',
                 'error' => false,
-                'Datos' => ["PostulantesPorMes"=>$postulacionesPorMes , "EmpleosPorMes"=>$empleosPorMes , "postulacionesPorEmpleo"=>$postulacionesPorEmpleo ,"candidatosporempleo"=>$postulacionesPorEstado  ]
+                'Datos' => ["PostulantesPorMes"=>$postulacionesPorMes , "EmpleosPorMes"=>$empleosPorMes , "postulacionesPorEmpleo"=>$postulacionesPorEmpleo ,"candidatosporempleo"=>$postulacionesPorEstado , "PostulantesPorCumplimiento" => $postulantesPorCumplimiento ]
             ]);
         } catch (\Exception $e) {
             // Si no se puede autenticar el token, devolver error
